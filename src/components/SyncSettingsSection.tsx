@@ -131,7 +131,9 @@ export function SyncSettingsSection({ onNotify }: { onNotify: (msg: string) => v
               <RefreshCw
                 className={`h-4 w-4 ${syncBusy || sync.status === 'syncing' ? 'animate-spin' : ''}`}
               />
-              {syncBusy || sync.status === 'syncing' ? '同期中...' : '今すぐ同期'}
+              {syncBusy || sync.status === 'syncing'
+                ? (sync.statusMessage ?? '同期中...')
+                : '今すぐ同期'}
             </button>
             <button
               type="button"
