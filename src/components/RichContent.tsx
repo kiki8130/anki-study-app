@@ -6,6 +6,11 @@ import 'katex/contrib/mhchem';
 import { db } from '../db/database';
 import { renderClozeBack, renderClozeFront } from '../services/clozeHelper';
 
+// IndexedDB の音声・画像を再生するために生成する Object URL を許可する。
+// DOMPurify の既定値では blob: が未知プロトコルとして除去されるため、
+// <audio src="blob:..."> の src が消えて再生できなくなっていた。
+const ALLOWED_CONTENT_URI = /^(?:(?:https?|blob):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i;
+
 interface RichContentProps {
   html: string;
   className?: string;
@@ -134,6 +139,7 @@ export function RichContent({
         USE_PROFILES: { html: true, svg: true, mathMl: true },
         ADD_TAGS: ['audio', 'source'],
         ADD_ATTR: ['controls', 'preload', 'src', 'style', 'class', 'target'],
+        ALLOWED_URI_REGEXP: ALLOWED_CONTENT_URI,
       });
 
       if (!cancelled) setRendered(clean);
