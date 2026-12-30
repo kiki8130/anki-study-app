@@ -100,6 +100,7 @@ export interface AppSettings {
   autoBackupEnabled: boolean;
   lastBackupAt: number | null;
   sampleDataCleared: boolean; // サンプルデータ削除済み（一度だけ全削除するためのフラグ）
+  updatedAt: number; // クラウド同期の last-write-wins 用
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -113,6 +114,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoBackupEnabled: true,
   lastBackupAt: null,
   sampleDataCleared: false,
+  updatedAt: 0,
 };
 
 export interface DeckTreeNode {

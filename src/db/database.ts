@@ -56,7 +56,12 @@ export async function getAppSettings(): Promise<AppSettings> {
 
 export async function saveAppSettings(patch: Partial<AppSettings>): Promise<AppSettings> {
   const current = await getAppSettings();
-  const next: AppSettings = { ...current, ...patch };
+  const next: AppSettings = {
+    ...current,
+    ...patch,
+    // 同期でリモートの設定を適用するときは updatedAt を明示して上書きを防ぐ
+    updatedAt: patch.updatedAt ?? Date.now(),
+  };
   await db.settings.put({ key: 'app', value: next });
   return next;
 }

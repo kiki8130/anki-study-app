@@ -14,6 +14,7 @@ import { db, saveAppSettings } from './db/database';
 import { DEFAULT_SETTINGS, type AppSettings } from './types/models';
 import { buildDeckTree, computeTodaySummary } from './services/studyQueue';
 import { clearSampleDataOnce } from './services/seedService';
+import { initSync } from './services/syncService';
 import { maybeCreateAutoBackup } from './services/backupService';
 import { useTheme } from './hooks/useTheme';
 import { HomePage } from './pages/HomePage';
@@ -54,6 +55,7 @@ export function App() {
     (async () => {
       await clearSampleDataOnce();
       await maybeCreateAutoBackup();
+      initSync();
       if (mounted) setReady(true);
     })();
     return () => {

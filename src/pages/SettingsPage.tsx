@@ -4,6 +4,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { db, saveAppSettings } from '../db/database';
 import type { AppSettings, ThemeMode } from '../types/models';
 import { downloadBackupFile, importDataFromJson } from '../services/backupService';
+import { SyncSettingsSection } from '../components/SyncSettingsSection';
 import { formatDateTime } from '../utils/format';
 
 interface SettingsPageProps {
@@ -59,6 +60,9 @@ export function SettingsPage({ settings, onNotify }: SettingsPageProps) {
           FSRS間隔反復パラメータ、表示テーマ、データバックアップを設定します。
         </p>
       </div>
+
+      {/* クラウド同期 */}
+      <SyncSettingsSection onNotify={onNotify} />
 
       {/* 外観 */}
       <section className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-5">

@@ -39,7 +39,36 @@ npm run test
 npm run build
 ```
 
+## クラウド同期（Supabase・任意）
+
+ログインしなくても端末内（IndexedDB）のみで使えます。Google
+アカウントでログインすると、デッキ・ノート・カード・学習履歴・メディア・設定が
+Supabase 経由で複数端末間同期されます（ローカル優先、更新日時の新しい方を採用、
+学習履歴は追記のみの和集合）。
+
+有効化の手順：
+
+1. [Supabase](https://supabase.com/) でプロジェクトを作成する。
+2. Supabase ダッシュボードの **SQL Editor** で [`supabase/schema.sql`](./supabase/schema.sql)
+   を実行する（同期用テーブル、Row Level Security、メディア用 Storage バケットを作成）。
+3. **Authentication > Providers > Google** を有効化する。Google Cloud Console で
+   OAuth クライアントを作成し、承認済みリダイレクト URI に Supabase が表示する
+   `https://<project-ref>.supabase.co/auth/v1/callback` を登録して、
+   クライアント ID / シークレットを Supabase に入力する。
+4. **Authentication > URL Configuration** で、Site URL と Redirect URLs に
+   アプリのURL（例: `https://kiki8130.github.io/anki-study-app/` と
+   ローカル開発用の `http://localhost:5173/`）を追加する。
+5. **Project Settings > API** の Project URL と anon public キーを環境変数に設定する。
+   ローカル開発では `.env.example` をコピーして `.env` を作る。
+   GitHub Pages へデプロイする場合は、リポジトリの
+   **Settings > Secrets and variables > Actions** に
+   `VITE_SUPABASE_URL` と `VITE_SUPABASE_ANON_KEY` を登録し、
+   デプロイワークフローのビルドステップに環境変数として渡す。
+
+環境変数が未設定のビルドでは同期UIに「未設定」と表示され、アプリは
+ローカルのみで通常通り動作します。anon キーは公開前提のキーで、
+データ保護は Row Level Security（自分の行しか読み書きできない）で行います。
+
 ## 注意事項
 
-- データは第1・第2段階ではブラウザ内（IndexedDB）に自動保存されます。
-- 第3段階のクラウド同期（Supabase等）や第4段階のAI機能（外部APIキー）は、課金や外部サービス登録が必要になる前に必ず確認を行います。
+- データはブラウザ内（IndexedDB）に自動保存され、ログイン時のみ Supabase に同期されます。
