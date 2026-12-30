@@ -6,9 +6,7 @@ import 'katex/contrib/mhchem';
 import { db } from '../db/database';
 import { renderClozeBack, renderClozeFront } from '../services/clozeHelper';
 
-// IndexedDB の音声・画像を再生するために生成する Object URL を許可する。
-// DOMPurify の既定値では blob: が未知プロトコルとして除去されるため、
-// <audio src="blob:..."> の src が消えて再生できなくなっていた。
+// IndexedDB の画像を表示するために生成する Object URL を許可する。
 const ALLOWED_CONTENT_URI = /^(?:(?:https?|blob):|[^a-z]|[a-z+.\-]+(?:[^a-z+.\-:]|$))/i;
 
 interface RichContentProps {
@@ -88,7 +86,14 @@ export function RichContent({
         content = renderClozeBack(content, clozeOrdinal);
       }
 
-      // IndexedDB 内のメディア（<img src="xxx"> / [sound:xxx]）を Object URL へ解決
+      // 音声はカード上に表示しない。Anki形式の [sound:...] と音声HTMLを除去する。
+      content = content
+        .replace(/\[sound:[^\]]+\]/gi, '')
+        .replace(/<audio\b[\s\S]*?<\/audio\s*>/gi, '')
+        .replace(/<audio\b[^>]*\/?>/gi, '')
+        .replace(/<source\b[^>]*\/?>/gi, '');
+
+      // IndexedDB 内の画像（<img src="xxx">）を Object URL へ解決
       const imgSrcRe = /<img([^>]+)src=["']([^"']+)["']/gi;
       const neededFiles = new Set<string>();
       let m: RegExpExecArray | null;
@@ -98,11 +103,6 @@ export function RichContent({
           neededFiles.add(src);
         }
       }
-      const soundRe = /\[sound:([^\]]+)\]/gi;
-      while ((m = soundRe.exec(content)) !== null) {
-        neededFiles.add(m[1].trim());
-      }
-
       const urlMap = new Map<string, string>();
       if (neededFiles.size > 0) {
         for (const fname of neededFiles) {
@@ -123,22 +123,15 @@ export function RichContent({
             return resolved ? `<img${attrs}src="${resolved}"` : all;
           },
         );
-        content = content.replace(/\[sound:([^\]]+)\]/gi, (all, fname) => {
-          const resolved = urlMap.get(fname.trim());
-          return resolved
-            ? `<audio controls preload="none" src="${resolved}" class="mx-auto my-2 max-w-full"></audio>`
-            : all;
-        });
       }
 
       // 数式レンダリング
       content = renderMathExpressions(content);
 
-      // 安全化（XSS防止しつつAnki書式・KaTeX・audio・img・tableを維持）
+      // 安全化（XSS防止しつつAnki書式・KaTeX・img・tableを維持）
       const clean = DOMPurify.sanitize(content, {
         USE_PROFILES: { html: true, svg: true, mathMl: true },
-        ADD_TAGS: ['audio', 'source'],
-        ADD_ATTR: ['controls', 'preload', 'src', 'style', 'class', 'target'],
+        ADD_ATTR: ['src', 'style', 'class', 'target'],
         ALLOWED_URI_REGEXP: ALLOWED_CONTENT_URI,
       });
 
