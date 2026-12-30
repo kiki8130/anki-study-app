@@ -49,9 +49,13 @@ const LAST_USER_KEY = 'recallflow:lastSyncUserId';
 const LAST_SYNC_KEY = 'recallflow:lastSyncedAt';
 const MEDIA_BUCKET = 'media';
 const PAGE_SIZE = 1000;
-const PUSH_BATCH = 500;
+// 1回のリクエストを小さくして、PCで大量データを初回送信するときに
+// ブラウザやSupabase側のリクエストが長時間固まるのを避ける。
+const PUSH_BATCH = 100;
 /** 同期全体の上限時間。これを超えたら失敗として画面に知らせ、再試行できるようにする。 */
 export const SYNC_TIMEOUT_MS = 90_000;
+/** メディアは任意データなので、ここを超えたら他の同期を完了させる。 */
+const MEDIA_SYNC_TIMEOUT_MS = 20_000;
 
 let state: SyncState = {
   configured: isSupabaseConfigured,
@@ -93,6 +97,7 @@ let syncInFlight: Promise<SyncResult> | null = null;
 let syncGeneration = 0;
 let applyingRemote = false;
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+let autoSyncTimer: ReturnType<typeof setTimeout> | null = null;
 
 /** アプリ起動時に一度だけ呼ぶ。セッション復元と自動同期の仕掛けを行う。 */
 export function initSync() {
@@ -116,9 +121,15 @@ export function initSync() {
       setState({ user });
     }
     if (event === 'SIGNED_IN' || event === 'INITIAL_SESSION') {
-      // 認証コールバックの中から直接 Supabase を呼ぶとロック競合で
-      // 止まることがあるため、コールバックの外に逃がしてから同期する。
-      setTimeout(() => void syncNow(), 0);
+      // 認証イベント直後はSupabase Auth内部のセッション復元処理がまだ
+      // 終わっていないことがある。直後に同期を始めるとPC Chromeで
+      // 認証リクエストとデータリクエストが競合し、同期が固まる場合が
+      // あるため、コールバック完了後に少し待ってから開始する。
+      if (autoSyncTimer) clearTimeout(autoSyncTimer);
+      autoSyncTimer = setTimeout(() => {
+        autoSyncTimer = null;
+        if (state.user && !syncInFlight) void syncNow();
+      }, 1000);
     }
   });
 
@@ -160,7 +171,7 @@ interface RemoteRow<T> {
   updated_at: number;
 }
 
-async function pullAll<T>(table: string): Promise<T[]> {
+async function pullAll<T>(table: string, userId: string): Promise<T[]> {
   const supabase = getSupabase();
   if (!supabase) return [];
   const rows: T[] = [];
@@ -168,6 +179,7 @@ async function pullAll<T>(table: string): Promise<T[]> {
     const { data, error } = await supabase
       .from(table)
       .select('id, data, updated_at')
+      .eq('user_id', userId)
       .range(from, from + PAGE_SIZE - 1);
     if (error) throw new Error(`${table} の取得に失敗: ${error.message}`);
     const page = (data ?? []) as RemoteRow<T>[];
@@ -204,14 +216,17 @@ type MediaMeta = Omit<MediaAsset, 'blob'> & { updatedAt: number };
 interface SyncCounts {
   pushed: number;
   pulled: number;
+  skipped: number;
 }
 
-async function syncMedia(userId: string): Promise<SyncCounts> {
+let mediaSyncInFlight: Promise<SyncCounts> | null = null;
+
+async function syncMediaInternal(userId: string): Promise<SyncCounts> {
   const supabase = getSupabase();
-  if (!supabase) return { pushed: 0, pulled: 0 };
+  if (!supabase) return { pushed: 0, pulled: 0, skipped: 0 };
   const [localAssets, remoteMetas] = await Promise.all([
     db.media.toArray(),
-    pullAll<MediaMeta>('recallflow_media'),
+    pullAll<MediaMeta>('recallflow_media', userId),
   ]);
   const localMetas: MediaMeta[] = localAssets.map(({ blob: _blob, ...rest }) => ({
     ...rest,
@@ -225,11 +240,17 @@ async function syncMedia(userId: string): Promise<SyncCounts> {
 
   // リモートにしかないメディアは Storage からダウンロードする
   let pulled = 0;
+  let skipped = 0;
   for (const meta of toApplyLocally) {
     const { data, error } = await supabase.storage
       .from(MEDIA_BUCKET)
       .download(`${userId}/${meta.id}`);
-    if (error || !data) continue; // バイナリが無ければメタデータだけでは使えないのでスキップ
+    if (error || !data) {
+      // 1ファイルの欠損・通信失敗で、カードや他のメディアまで同期不能に
+      // しない。次回同期で再試行できるようメタデータは残す。
+      skipped += 1;
+      continue;
+    }
     applyingRemote = true;
     try {
       await db.media.put({
@@ -257,11 +278,35 @@ async function syncMedia(userId: string): Promise<SyncCounts> {
         contentType: asset.mimeType,
         upsert: true,
       });
-    if (error) throw new Error(`メディアのアップロードに失敗: ${error.message}`);
+    if (error) {
+      skipped += 1;
+      continue;
+    }
     uploaded.push(meta);
   }
   await pushAll('recallflow_media', userId, uploaded, (m) => m.updatedAt ?? m.createdAt);
-  return { pushed: uploaded.length, pulled };
+  return { pushed: uploaded.length, pulled, skipped };
+}
+
+/**
+ * メディア処理が応答しない場合でも、カード等の同期を巻き込まない。
+ * Promise自体を強制停止できないブラウザAPIもあるため、同じ処理を二重に
+ * 起動しないよう、タイムアウト後も元のPromiseを保持する。
+ */
+function syncMedia(userId: string): Promise<SyncCounts> {
+  if (!mediaSyncInFlight) {
+    mediaSyncInFlight = syncMediaInternal(userId).finally(() => {
+      mediaSyncInFlight = null;
+    });
+  }
+  return mediaSyncInFlight;
+}
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), timeoutMs);
+    promise.then(resolve, reject).finally(() => clearTimeout(timer));
+  });
 }
 
 async function syncTable<T extends { id: string }>(
@@ -272,7 +317,7 @@ async function syncTable<T extends { id: string }>(
   applyLocally: (records: T[]) => Promise<void>,
   appendOnly = false,
 ): Promise<SyncCounts> {
-  const remote = await pullAll<T>(table);
+  const remote = await pullAll<T>(table, userId);
   const { toApplyLocally, toPush } = appendOnly
     ? mergeAppendOnly(local, remote)
     : mergeByUpdatedAt(local, remote, getUpdatedAt);
@@ -285,7 +330,7 @@ async function syncTable<T extends { id: string }>(
     }
   }
   await pushAll(table, userId, toPush, getUpdatedAt);
-  return { pushed: toPush.length, pulled: toApplyLocally.length };
+  return { pushed: toPush.length, pulled: toApplyLocally.length, skipped: 0 };
 }
 
 /**
@@ -341,10 +386,11 @@ export function syncNow(force = false): Promise<SyncResult> {
         getAppSettings(),
       ]);
 
-      const totals: SyncCounts = { pushed: 0, pulled: 0 };
+      const totals: SyncCounts = { pushed: 0, pulled: 0, skipped: 0 };
       const add = (c: SyncCounts) => {
         totals.pushed += c.pushed;
         totals.pulled += c.pulled;
+        totals.skipped += c.skipped;
       };
 
       progress('デッキ');
@@ -370,8 +416,18 @@ export function syncNow(force = false): Promise<SyncResult> {
         },
         true,
       ));
-      progress('メディア');
-      add(await syncMedia(user.id));
+      progress('メディア（最大20秒）');
+      try {
+        add(await withTimeout(
+          syncMedia(user.id),
+          MEDIA_SYNC_TIMEOUT_MS,
+          'メディア同期が時間内に完了しなかったため保留しました',
+        ));
+      } catch {
+        // メディアはカード本文とは別の任意データ。通信環境やStorageの
+        // 一時障害で全体同期を失敗扱いにせず、次回同期で再試行する。
+        totals.skipped += 1;
+      }
 
       // 設定は id='app' の1レコードとして同期する
       progress('設定');
@@ -396,7 +452,8 @@ export function syncNow(force = false): Promise<SyncResult> {
       } catch {
         /* 保存できなくても同期自体は成功 */
       }
-      const message = `同期が完了しました（送信 ${totals.pushed} 件・受信 ${totals.pulled} 件）`;
+      const skippedMessage = totals.skipped > 0 ? `・保留 ${totals.skipped} 件（次回再試行）` : '';
+      const message = `同期が完了しました（送信 ${totals.pushed} 件・受信 ${totals.pulled} 件${skippedMessage}）`;
       if (isCurrent()) {
         setState({ status: 'idle', lastSyncedAt: now, errorMessage: null, statusMessage: message });
       }
