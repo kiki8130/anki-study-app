@@ -399,6 +399,22 @@ export function ImportExportPage({ decks, notes, onNotify }: ImportExportPagePro
           />
         </div>
 
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl bg-blue-50/70 px-4 py-3 dark:bg-blue-950/20">
+          <div>
+            <div className="text-sm font-semibold text-[var(--text-primary)]">LEAPをすぐに使う</div>
+            <div className="mt-0.5 text-xs text-[var(--text-secondary)]">
+              音声なし・親デッキなしのLEAP（2,300枚）
+            </div>
+          </div>
+          <a
+            href={`${import.meta.env.BASE_URL}LEAP_音声なし.apkg`}
+            download="LEAP_音声なし.apkg"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-blue-700"
+          >
+            <Download className="h-3.5 w-3.5" /> APKGをダウンロード
+          </a>
+        </div>
+
         {/* CSV/TSV プレビュー＆列マッピング */}
         {pendingBuffer && parsedRows.length > 0 && (
           <div className="mt-5 space-y-4 border-t border-[var(--border-color)] pt-5">

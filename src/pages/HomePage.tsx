@@ -1,4 +1,4 @@
-import { BookOpen, Clock, Flame, Play, Plus, Sparkles, CheckCircle2, RotateCcw } from 'lucide-react';
+import { BookOpen, Clock, Download, Flame, Play, Plus, Sparkles, CheckCircle2, RotateCcw } from 'lucide-react';
 import type { Deck, DeckTreeNode } from '../types/models';
 import type { TodaySummary } from '../services/studyQueue';
 import { formatStudyDuration } from '../utils/format';
@@ -53,6 +53,13 @@ export function HomePage({
             <Play className="h-4 w-4 fill-current" />
             {totalDue > 0 ? `学習を開始する（${totalDue}枚）` : '本日の学習完了'}
           </button>
+          <a
+            href={`${import.meta.env.BASE_URL}LEAP_音声なし.apkg`}
+            download="LEAP_音声なし.apkg"
+            className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2.5 text-xs font-semibold text-blue-700 transition hover:bg-blue-100 dark:border-blue-900/60 dark:bg-blue-950/30 dark:text-blue-300 dark:hover:bg-blue-950/50"
+          >
+            <Download className="h-3.5 w-3.5" /> LEAPをDL
+          </a>
         </div>
       </div>
 
