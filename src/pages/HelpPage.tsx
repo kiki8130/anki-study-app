@@ -68,6 +68,19 @@ export function HelpPage() {
         </a>
       </section>
 
+      <section className="space-y-3 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-5">
+        <h2 className="text-base font-semibold text-[var(--text-primary)]">iPhoneでアプリのように使う</h2>
+        <ol className="space-y-2 text-sm leading-6 text-[var(--text-secondary)]">
+          <li>1. iPhoneのSafariでRecallFlowを開きます。</li>
+          <li>2. 画面下部の共有ボタンをタップします。</li>
+          <li>3. 「ホーム画面に追加」を選び、「追加」をタップします。</li>
+          <li>4. ホーム画面のRecallFlowアイコンから起動します。</li>
+        </ol>
+        <p className="text-xs leading-5 text-[var(--text-muted)]">
+          ホーム画面から起動すると、アプリに近い表示で使えます。学習データは端末内に保存され、Googleログインを使うと他の端末とも同期できます。
+        </p>
+      </section>
+
       <section className="space-y-5 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-5">
         <div className="flex items-center gap-2">
           <FileUp className="h-5 w-5 text-blue-600 dark:text-blue-400" />
