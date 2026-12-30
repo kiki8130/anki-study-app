@@ -100,6 +100,7 @@ export interface AppSettings {
   autoBackupEnabled: boolean;
   lastBackupAt: number | null;
   sampleDataCleared: boolean; // サンプルデータ削除済み（一度だけ全削除するためのフラグ）
+  initialDataResetVersion: number; // 初期データ全消去マイグレーションのバージョン
   updatedAt: number; // クラウド同期の last-write-wins 用
 }
 
@@ -114,6 +115,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoBackupEnabled: true,
   lastBackupAt: null,
   sampleDataCleared: false,
+  initialDataResetVersion: 0,
   updatedAt: 0,
 };
 

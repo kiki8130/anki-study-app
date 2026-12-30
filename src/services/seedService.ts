@@ -1,6 +1,7 @@
 import { db, getAppSettings, saveAppSettings } from '../db/database';
 
 let clearInFlight: Promise<boolean> | null = null;
+const INITIAL_DATA_RESET_VERSION = 1;
 
 /**
  * 旧バージョンで投入されたサンプルデッキ・カードを一度だけ全削除する。
@@ -14,7 +15,7 @@ export async function clearSampleDataOnce(): Promise<boolean> {
   clearInFlight = (async () => {
     try {
       const settings = await getAppSettings();
-      if (settings.sampleDataCleared) return false;
+      if (settings.initialDataResetVersion >= INITIAL_DATA_RESET_VERSION) return false;
 
       await db.transaction(
         'rw',
@@ -27,7 +28,10 @@ export async function clearSampleDataOnce(): Promise<boolean> {
             db.revlogs.clear(),
             db.media.clear(),
           ]);
-          await saveAppSettings({ sampleDataCleared: true });
+          await saveAppSettings({
+            sampleDataCleared: true,
+            initialDataResetVersion: INITIAL_DATA_RESET_VERSION,
+          });
         },
       );
       return true;
