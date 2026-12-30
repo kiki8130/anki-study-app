@@ -60,7 +60,8 @@ export const RATING_SHORT_EN: Record<ReviewRating, string> = {
 };
 
 export function createScheduler(settings: SchedulerSettings) {
-  const retention = Math.min(0.99, Math.max(0.7, settings.requestRetention || 0.9));
+  // UIでは100%まで選べる。FSRS計算では1.0による極端な値を避けるため、内部値のみ0.999に丸める。
+  const retention = Math.min(0.999, Math.max(0.7, settings.requestRetention || 0.9));
   const params = generatorParameters({
     request_retention: retention,
     enable_fuzz: settings.enableFuzz ?? true,

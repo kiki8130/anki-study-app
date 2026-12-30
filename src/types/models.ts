@@ -90,7 +90,7 @@ export interface MediaAsset {
 export type ThemeMode = 'system' | 'light' | 'dark';
 
 export interface AppSettings {
-  requestRetention: number; // 0.70 - 0.99 (初期値 0.90)
+  requestRetention: number; // 0.70 - 1.00 (初期値 0.90)
   dailyNewLimit: number; // 初期値 20
   dailyReviewLimit: number; // 初期値 200
   dayStartHour: number; // 0 - 12 (初期値 4)

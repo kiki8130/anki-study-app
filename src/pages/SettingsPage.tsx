@@ -129,7 +129,7 @@ export function SettingsPage({ settings, onNotify, onNavigate }: SettingsPagePro
           <input
             type="range"
             min={0.75}
-            max={0.97}
+            max={1}
             step={0.01}
             value={settings.requestRetention}
             onChange={(e) => void update({ requestRetention: Number(e.target.value) })}
