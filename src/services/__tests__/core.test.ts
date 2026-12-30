@@ -48,6 +48,46 @@ describe('FSRSスケジューラ (ts-fsrs)', () => {
     expect(ret!).toBeGreaterThan(0);
     expect(ret!).toBeLessThanOrEqual(1);
   });
+
+  it('日単位の復習予定を学習日境界にそろえる', () => {
+    const now = new Date('2026-12-30T10:00:00+09:00').getTime();
+    const state = {
+      ...createNewFSRSState(now),
+      state: 2 as const,
+      due: now,
+      stability: 1,
+      difficulty: 5,
+      elapsed_days: 1,
+      scheduled_days: 1,
+      reps: 1,
+      last_review: now - 86_400_000,
+    };
+
+    const result = applyRating(
+      state,
+      3,
+      { requestRetention: 0.9, enableFuzz: false, dayStartHour: 4 },
+      now,
+    );
+    const studyDayStart = new Date('2026-12-30T04:00:00+09:00').getTime();
+
+    expect(result.scheduledDays).toBeGreaterThanOrEqual(1);
+    expect(result.nextState.due).toBe(
+      studyDayStart + result.scheduledDays * 86_400_000,
+    );
+  });
+
+  it('分単位の学習ステップは実時間の予定を維持する', () => {
+    const now = new Date('2026-12-30T10:00:00+09:00').getTime();
+    const previews = previewRatings(
+      createNewFSRSState(now),
+      { requestRetention: 0.9, enableFuzz: false, dayStartHour: 4 },
+      now,
+    );
+
+    expect(previews[2].nextDue - now).toBe(10 * 60 * 1000);
+    expect(previews[2].intervalText).toBe('10分');
+  });
 });
 
 describe('階層デッキ・双方向カード・学習キュー', () => {
