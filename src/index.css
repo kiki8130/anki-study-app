@@ -1,0 +1,113 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --bg-base: #f8fafc;
+    --bg-surface: #ffffff;
+    --bg-subtle: #f1f5f9;
+    --text-primary: #0f172a;
+    --text-secondary: #475569;
+    --text-muted: #64748b;
+    --border-color: #e2e8f0;
+    --accent: #2563eb;
+    --accent-hover: #1d4ed8;
+    --accent-soft: #eff6ff;
+  }
+
+  .dark {
+    --bg-base: #0b0f17;
+    --bg-surface: #111827;
+    --bg-subtle: #1e293b;
+    --text-primary: #f8fafc;
+    --text-secondary: #cbd5e1;
+    --text-muted: #94a3b8;
+    --border-color: #1f2937;
+    --accent: #3b82f6;
+    --accent-hover: #2563eb;
+    --accent-soft: rgba(59, 130, 246, 0.14);
+  }
+
+  html,
+  body {
+    background-color: var(--bg-base);
+    color: var(--text-primary);
+    font-family: "Inter", "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", system-ui, -apple-system, sans-serif;
+    min-height: 100dvh;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+/* スクロールバー控えめ */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background-color: rgba(100, 116, 139, 0.35);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(100, 116, 139, 0.55);
+}
+
+/* カード内リッチコンテンツ基礎スタイル */
+.card-content {
+  line-height: 1.75;
+  word-break: break-word;
+}
+.card-content img {
+  max-width: 100%;
+  max-height: 55vh;
+  margin: 0.75rem auto;
+  border-radius: 0.75rem;
+  display: block;
+}
+.card-content table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.75rem 0;
+  font-size: 0.95em;
+}
+.card-content th,
+.card-content td {
+  border: 1px solid var(--border-color);
+  padding: 0.5rem 0.75rem;
+  text-align: left;
+}
+.card-content th {
+  background-color: var(--bg-subtle);
+  font-weight: 600;
+}
+.card-content mark {
+  background-color: #fef08a;
+  color: #1e293b;
+  padding: 0 0.2em;
+  border-radius: 0.2em;
+}
+.dark .card-content mark {
+  background-color: rgba(250, 204, 21, 0.3);
+  color: #fef9c3;
+}
+.card-content .cloze-blank {
+  display: inline-block;
+  padding: 0 0.45em;
+  border-radius: 0.4em;
+  font-weight: 700;
+  color: var(--accent);
+  background-color: var(--accent-soft);
+}
+.card-content .cloze-answer {
+  font-weight: 700;
+  padding: 0.05em 0.35em;
+  border-radius: 0.35em;
+}
+
+/* iPhone safe area */
+.pb-safe {
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+}
