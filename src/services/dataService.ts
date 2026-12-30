@@ -275,43 +275,63 @@ export async function updateNoteWithCards(
 }
 
 export async function softDeleteNote(noteId: string): Promise<void> {
+  await softDeleteNotes([noteId]);
+}
+
+export async function softDeleteNotes(noteIds: string[]): Promise<void> {
+  if (noteIds.length === 0) return;
   const now = Date.now();
   await db.transaction('rw', [db.notes, db.cards], async () => {
-    await db.notes.update(noteId, { deletedAt: now, updatedAt: now });
-    const cards = await db.cards.where('noteId').equals(noteId).toArray();
-    for (const c of cards) {
-      await db.cards.update(c.id, { deletedAt: now, updatedAt: now });
-    }
+    const notes = await db.notes.where('id').anyOf(noteIds).toArray();
+    const cards = await db.cards.where('noteId').anyOf(noteIds).toArray();
+    await db.notes.bulkPut(notes.map((note) => ({ ...note, deletedAt: now, updatedAt: now })));
+    await db.cards.bulkPut(cards.map((card) => ({ ...card, deletedAt: now, updatedAt: now })));
   });
 }
 
 export async function restoreNote(noteId: string): Promise<void> {
+  await restoreNotes([noteId]);
+}
+
+export async function restoreNotes(noteIds: string[]): Promise<void> {
+  if (noteIds.length === 0) return;
   const now = Date.now();
   await db.transaction('rw', [db.notes, db.cards], async () => {
-    await db.notes.update(noteId, { deletedAt: null, updatedAt: now });
-    const cards = await db.cards.where('noteId').equals(noteId).toArray();
-    for (const c of cards) {
-      await db.cards.update(c.id, { deletedAt: null, updatedAt: now });
-    }
+    const notes = await db.notes.where('id').anyOf(noteIds).toArray();
+    const cards = await db.cards.where('noteId').anyOf(noteIds).toArray();
+    await db.notes.bulkPut(notes.map((note) => ({ ...note, deletedAt: null, updatedAt: now })));
+    await db.cards.bulkPut(cards.map((card) => ({ ...card, deletedAt: null, updatedAt: now })));
   });
 }
 
 export async function permanentlyDeleteNote(noteId: string): Promise<void> {
+  await permanentlyDeleteNotes([noteId]);
+}
+
+export async function permanentlyDeleteNotes(noteIds: string[]): Promise<void> {
+  if (noteIds.length === 0) return;
   await db.transaction('rw', [db.notes, db.cards, db.revlogs], async () => {
-    const cards = await db.cards.where('noteId').equals(noteId).toArray();
-    for (const c of cards) {
-      await db.revlogs.where('cardId').equals(c.id).delete();
-    }
-    await db.cards.where('noteId').equals(noteId).delete();
-    await db.notes.delete(noteId);
+    const cards = await db.cards.where('noteId').anyOf(noteIds).toArray();
+    const cardIds = cards.map((card) => card.id);
+    if (cardIds.length > 0) await db.revlogs.where('cardId').anyOf(cardIds).delete();
+    await db.cards.bulkDelete(cardIds);
+    await db.notes.bulkDelete(noteIds);
   });
 }
 
 export async function resetCardProgress(cardId: string): Promise<void> {
+  await resetCardsProgress([cardId]);
+}
+
+export async function resetCardsProgress(cardIds: string[]): Promise<void> {
+  if (cardIds.length === 0) return;
   const now = Date.now();
-  await db.cards.update(cardId, {
-    fsrs: createNewFSRSState(now),
-    updatedAt: now,
+  await db.transaction('rw', db.cards, async () => {
+    const cards = await db.cards.bulkGet(cardIds);
+    const updates = cards
+      .filter((card): card is Card => Boolean(card))
+      .map((card) => ({ ...card, fsrs: createNewFSRSState(now), updatedAt: now }));
+    await db.cards.bulkPut(updates);
   });
 }
 
@@ -333,4 +353,17 @@ export async function toggleCardSuspended(cardId: string): Promise<void> {
   const card = await db.cards.get(cardId);
   if (!card) return;
   await db.cards.update(cardId, { suspended: !card.suspended, updatedAt: Date.now() });
+}
+
+export async function setCardsSuspended(cardIds: string[], suspended: boolean): Promise<void> {
+  if (cardIds.length === 0) return;
+  const now = Date.now();
+  await db.transaction('rw', db.cards, async () => {
+    const cards = await db.cards.bulkGet(cardIds);
+    await db.cards.bulkPut(
+      cards
+        .filter((card): card is Card => Boolean(card))
+        .map((card) => ({ ...card, suspended, updatedAt: now })),
+    );
+  });
 }

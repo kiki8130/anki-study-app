@@ -18,7 +18,13 @@ import {
   calculateStreakDays,
   computeTodaySummary,
 } from '../studyQueue';
-import { createDeck, createNoteWithCards } from '../dataService';
+import {
+  createDeck,
+  createNoteWithCards,
+  permanentlyDeleteNotes,
+  restoreNotes,
+  softDeleteNotes,
+} from '../dataService';
 import { DEFAULT_SETTINGS, type Revlog } from '../../types/models';
 
 describe('FSRSスケジューラ (ts-fsrs)', () => {
@@ -167,6 +173,24 @@ describe('階層デッキ・双方向カード・学習キュー', () => {
 
     const summary = computeTodaySummary(decks, cards, revlogs, DEFAULT_SETTINGS);
     expect(summary.newToday).toBe(3);
+  });
+
+  it('カード管理の一括削除・復元・完全削除がまとめて処理される', async () => {
+    const deck = await createDeck({ name: '一括操作テスト' });
+    const first = await createNoteWithCards({ deckId: deck.id, noteType: 'basic', front: 'Q1', back: 'A1' });
+    const second = await createNoteWithCards({ deckId: deck.id, noteType: 'basic', front: 'Q2', back: 'A2' });
+    const noteIds = [first.note.id, second.note.id];
+
+    await softDeleteNotes(noteIds);
+    expect((await db.notes.bulkGet(noteIds)).every((note) => note?.deletedAt !== null)).toBe(true);
+    expect((await db.cards.where('noteId').anyOf(noteIds).toArray()).every((card) => card.deletedAt !== null)).toBe(true);
+
+    await restoreNotes(noteIds);
+    expect((await db.notes.bulkGet(noteIds)).every((note) => note?.deletedAt === null)).toBe(true);
+
+    await permanentlyDeleteNotes(noteIds);
+    expect((await db.notes.bulkGet(noteIds)).every((note) => note === undefined)).toBe(true);
+    expect(await db.cards.where('noteId').anyOf(noteIds).count()).toBe(0);
   });
 
   it('連続学習日数を日付切替時刻(4時)基準で計算する', () => {

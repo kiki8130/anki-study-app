@@ -14,11 +14,13 @@ import type { Card, Deck, Note } from '../types/models';
 import { flattenDecks, getDeckMap, getDeckPath, getDescendantDeckIds } from '../services/deckTree';
 import {
   duplicateNote,
-  permanentlyDeleteNote,
+  permanentlyDeleteNotes,
   resetCardProgress,
+  resetCardsProgress,
   restoreDeck,
-  restoreNote,
-  softDeleteNote,
+  restoreNotes,
+  setCardsSuspended,
+  softDeleteNotes,
   toggleCardSuspended,
 } from '../services/dataService';
 import { cardStateLabel, noteTypeLabel, stripHtml } from '../utils/format';
@@ -146,9 +148,7 @@ export function CardBrowserPage({
       .filter((card) => card.deletedAt === null);
     if (selectedCards.length === 0) return;
     const suspend = selectedCards.some((card) => !card.suspended);
-    for (const card of selectedCards) {
-      if (card.suspended !== suspend) await toggleCardSuspended(card.id);
-    }
+    await setCardsSuspended(selectedCards.map((card) => card.id), suspend);
     setSelectedNoteIds(new Set());
     onNotify(suspend ? '選択したカードを一時停止しました' : '選択したカードを再開しました');
   };
@@ -156,13 +156,13 @@ export function CardBrowserPage({
   const bulkReset = async () => {
     const selectedCards = selectedVisibleNotes.flatMap((note) => cardsByNote.get(note.id) ?? [])
       .filter((card) => card.deletedAt === null);
-    for (const card of selectedCards) await resetCardProgress(card.id);
+    await resetCardsProgress(selectedCards.map((card) => card.id));
     setSelectedNoteIds(new Set());
     onNotify(`選択したカード ${selectedCards.length} 枚の学習進捗をリセットしました`);
   };
 
   const bulkRestore = async () => {
-    for (const note of selectedVisibleNotes) await restoreNote(note.id);
+    await restoreNotes(selectedVisibleNotes.map((note) => note.id));
     const count = selectedVisibleNotes.length;
     setSelectedNoteIds(new Set());
     onNotify(`カード ${count} 件を復元しました`);
@@ -527,7 +527,7 @@ export function CardBrowserPage({
                         <button
                           type="button"
                           onClick={async () => {
-                            await restoreNote(note.id);
+                            await restoreNotes([note.id]);
                             onNotify('カードを復元しました');
                           }}
                           className="inline-flex items-center gap-1 rounded-lg bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100 dark:bg-blue-950/50 dark:text-blue-300"
@@ -537,7 +537,7 @@ export function CardBrowserPage({
                         <button
                           type="button"
                           onClick={async () => {
-                            await permanentlyDeleteNote(note.id);
+                            await permanentlyDeleteNotes([note.id]);
                             onNotify('完全に削除しました');
                           }}
                           className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/40"
@@ -583,10 +583,9 @@ export function CardBrowserPage({
             type="button"
             onClick={async () => {
               if (deleteTargets.length === 0) return;
-              for (const note of deleteTargets) {
-                if (deleteMode === 'trash') await softDeleteNote(note.id);
-                else await permanentlyDeleteNote(note.id);
-              }
+              const noteIds = deleteTargets.map((note) => note.id);
+              if (deleteMode === 'trash') await softDeleteNotes(noteIds);
+              else await permanentlyDeleteNotes(noteIds);
               const count = deleteTargets.length;
               setDeleteTargets([]);
               setSelectedNoteIds(new Set());
