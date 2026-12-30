@@ -35,6 +35,14 @@ export interface SyncState {
   status: SyncStatus;
   lastSyncedAt: number | null;
   errorMessage: string | null;
+  /** 進行中・直近の同期の状況説明（画面に常時表示する） */
+  statusMessage: string | null;
+}
+
+/** syncNow の結果。手動同期では必ずこの message を画面に出す。 */
+export interface SyncResult {
+  ok: boolean;
+  message: string;
 }
 
 const LAST_USER_KEY = 'recallflow:lastSyncUserId';
@@ -42,6 +50,8 @@ const LAST_SYNC_KEY = 'recallflow:lastSyncedAt';
 const MEDIA_BUCKET = 'media';
 const PAGE_SIZE = 1000;
 const PUSH_BATCH = 500;
+/** 同期全体の上限時間。これを超えたら失敗として画面に知らせ、再試行できるようにする。 */
+export const SYNC_TIMEOUT_MS = 90_000;
 
 let state: SyncState = {
   configured: isSupabaseConfigured,
@@ -49,6 +59,7 @@ let state: SyncState = {
   status: isSupabaseConfigured ? 'signed-out' : 'not-configured',
   lastSyncedAt: readNumber(LAST_SYNC_KEY),
   errorMessage: null,
+  statusMessage: null,
 };
 
 const listeners = new Set<(s: SyncState) => void>();
@@ -78,7 +89,8 @@ export function subscribeSyncState(fn: (s: SyncState) => void): () => void {
 }
 
 let initialized = false;
-let syncInFlight: Promise<void> | null = null;
+let syncInFlight: Promise<SyncResult> | null = null;
+let syncGeneration = 0;
 let applyingRemote = false;
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -91,13 +103,22 @@ export function initSync() {
 
   supabase.auth.onAuthStateChange((event, session) => {
     const user = session?.user ?? null;
-    setState({
-      user,
-      status: user ? 'idle' : 'signed-out',
-      errorMessage: null,
-    });
-    if (user && (event === 'SIGNED_IN' || event === 'INITIAL_SESSION')) {
-      void syncNow();
+    // TOKEN_REFRESHED 等で同期中・エラー表示を上書きしない。
+    // （上書きすると「同期中」が消え、止まった同期に手動ボタンが
+    //   相乗りして無反応に見える原因になる）
+    if (event === 'SIGNED_OUT' || !user) {
+      setState({ user: null, status: 'signed-out', errorMessage: null, statusMessage: null });
+      return;
+    }
+    if (state.status !== 'syncing' && state.status !== 'error') {
+      setState({ user, status: 'idle' });
+    } else {
+      setState({ user });
+    }
+    if (event === 'SIGNED_IN' || event === 'INITIAL_SESSION') {
+      // 認証コールバックの中から直接 Supabase を呼ぶとロック競合で
+      // 止まることがあるため、コールバックの外に逃がしてから同期する。
+      setTimeout(() => void syncNow(), 0);
     }
   });
 
@@ -130,7 +151,7 @@ export async function signOut(): Promise<void> {
   if (!supabase) return;
   const { error } = await supabase.auth.signOut();
   if (error) throw error;
-  setState({ user: null, status: 'signed-out', errorMessage: null });
+  setState({ user: null, status: 'signed-out', errorMessage: null, statusMessage: null });
 }
 
 interface RemoteRow<T> {
@@ -180,9 +201,14 @@ async function pushAll<T extends { id: string }>(
 
 type MediaMeta = Omit<MediaAsset, 'blob'> & { updatedAt: number };
 
-async function syncMedia(userId: string): Promise<void> {
+interface SyncCounts {
+  pushed: number;
+  pulled: number;
+}
+
+async function syncMedia(userId: string): Promise<SyncCounts> {
   const supabase = getSupabase();
-  if (!supabase) return;
+  if (!supabase) return { pushed: 0, pulled: 0 };
   const [localAssets, remoteMetas] = await Promise.all([
     db.media.toArray(),
     pullAll<MediaMeta>('recallflow_media'),
@@ -198,6 +224,7 @@ async function syncMedia(userId: string): Promise<void> {
   );
 
   // リモートにしかないメディアは Storage からダウンロードする
+  let pulled = 0;
   for (const meta of toApplyLocally) {
     const { data, error } = await supabase.storage
       .from(MEDIA_BUCKET)
@@ -216,6 +243,7 @@ async function syncMedia(userId: string): Promise<void> {
     } finally {
       applyingRemote = false;
     }
+    pulled += 1;
   }
 
   // ローカルにしかないメディアは Storage へアップロードしてからメタデータを送る
@@ -233,6 +261,7 @@ async function syncMedia(userId: string): Promise<void> {
     uploaded.push(meta);
   }
   await pushAll('recallflow_media', userId, uploaded, (m) => m.updatedAt ?? m.createdAt);
+  return { pushed: uploaded.length, pulled };
 }
 
 async function syncTable<T extends { id: string }>(
@@ -242,7 +271,7 @@ async function syncTable<T extends { id: string }>(
   getUpdatedAt: (r: T) => number,
   applyLocally: (records: T[]) => Promise<void>,
   appendOnly = false,
-): Promise<void> {
+): Promise<SyncCounts> {
   const remote = await pullAll<T>(table);
   const { toApplyLocally, toPush } = appendOnly
     ? mergeAppendOnly(local, remote)
@@ -256,19 +285,33 @@ async function syncTable<T extends { id: string }>(
     }
   }
   await pushAll(table, userId, toPush, getUpdatedAt);
+  return { pushed: toPush.length, pulled: toApplyLocally.length };
 }
 
 /**
- * 同期を実行する。ログインしていない / 未設定なら何もしない。
+ * 同期を実行する。結果は必ず SyncResult で返し、画面に表示できるようにする
+ * （未設定・未ログイン・アカウント切替ブロック・タイムアウトも無言で終わらない）。
  * 別アカウントでログインし直した場合は、端末内データが別人のアカウントへ
  * 混ざらないよう自動同期を止める（force=true の手動同期でのみ進める）。
  */
-export function syncNow(force = false): Promise<void> {
+export function syncNow(force = false): Promise<SyncResult> {
   if (syncInFlight) return syncInFlight;
-  syncInFlight = (async () => {
+  const generation = ++syncGeneration;
+  const isCurrent = () => generation === syncGeneration;
+
+  const run = async (): Promise<SyncResult> => {
     const supabase = getSupabase();
     const user = state.user;
-    if (!supabase || !user) return;
+    if (!supabase) {
+      const message = 'クラウド同期は未設定のため同期できません。';
+      setState({ status: 'not-configured', errorMessage: message, statusMessage: message });
+      return { ok: false, message };
+    }
+    if (!user) {
+      const message = 'ログインしていないため同期できません。先にGoogleでログインしてください。';
+      setState({ status: 'signed-out', errorMessage: message, statusMessage: message });
+      return { ok: false, message };
+    }
 
     let lastUserId: string | null = null;
     try {
@@ -277,15 +320,18 @@ export function syncNow(force = false): Promise<void> {
       /* localStorage が使えない環境ではそのまま進める */
     }
     if (lastUserId && lastUserId !== user.id && !force) {
-      setState({
-        status: 'blocked-account-switch',
-        errorMessage:
-          'この端末は別のアカウントで同期されていました。端末内のデータを今のアカウントに同期する場合は「今すぐ同期」を押してください。',
-      });
-      return;
+      const message =
+        'この端末は別のアカウントで同期されていました。端末内のデータを今のアカウントに同期する場合は「今すぐ同期」を押してください。';
+      setState({ status: 'blocked-account-switch', errorMessage: message, statusMessage: message });
+      return { ok: false, message };
     }
 
-    setState({ status: 'syncing', errorMessage: null });
+    const progress = (label: string) => {
+      if (isCurrent()) {
+        setState({ status: 'syncing', errorMessage: null, statusMessage: `同期中: ${label}` });
+      }
+    };
+    progress('開始しています');
     try {
       const [decks, notes, cards, revlogs, settings] = await Promise.all([
         db.decks.toArray(),
@@ -295,16 +341,26 @@ export function syncNow(force = false): Promise<void> {
         getAppSettings(),
       ]);
 
-      await syncTable<Deck>('recallflow_decks', user.id, decks, (d) => d.updatedAt, async (rs) => {
+      const totals: SyncCounts = { pushed: 0, pulled: 0 };
+      const add = (c: SyncCounts) => {
+        totals.pushed += c.pushed;
+        totals.pulled += c.pulled;
+      };
+
+      progress('デッキ');
+      add(await syncTable<Deck>('recallflow_decks', user.id, decks, (d) => d.updatedAt, async (rs) => {
         await db.decks.bulkPut(rs);
-      });
-      await syncTable<Note>('recallflow_notes', user.id, notes, (n) => n.updatedAt, async (rs) => {
+      }));
+      progress('ノート');
+      add(await syncTable<Note>('recallflow_notes', user.id, notes, (n) => n.updatedAt, async (rs) => {
         await db.notes.bulkPut(rs);
-      });
-      await syncTable<Card>('recallflow_cards', user.id, cards, (c) => c.updatedAt, async (rs) => {
+      }));
+      progress('カード');
+      add(await syncTable<Card>('recallflow_cards', user.id, cards, (c) => c.updatedAt, async (rs) => {
         await db.cards.bulkPut(rs);
-      });
-      await syncTable<Revlog>(
+      }));
+      progress('学習履歴');
+      add(await syncTable<Revlog>(
         'recallflow_revlogs',
         user.id,
         revlogs,
@@ -313,12 +369,14 @@ export function syncNow(force = false): Promise<void> {
           await db.revlogs.bulkPut(rs);
         },
         true,
-      );
-      await syncMedia(user.id);
+      ));
+      progress('メディア');
+      add(await syncMedia(user.id));
 
       // 設定は id='app' の1レコードとして同期する
+      progress('設定');
       const localSettings = { ...settings, id: 'app' } as AppSettings & { id: string };
-      await syncTable<AppSettings & { id: string }>(
+      add(await syncTable<AppSettings & { id: string }>(
         'recallflow_settings',
         user.id,
         [localSettings],
@@ -329,7 +387,7 @@ export function syncNow(force = false): Promise<void> {
           const { id: _id, ...value } = remote;
           await db.settings.put({ key: 'app', value: value as AppSettings });
         },
-      );
+      ));
 
       const now = Date.now();
       try {
@@ -338,14 +396,39 @@ export function syncNow(force = false): Promise<void> {
       } catch {
         /* 保存できなくても同期自体は成功 */
       }
-      setState({ status: 'idle', lastSyncedAt: now, errorMessage: null });
+      const message = `同期が完了しました（送信 ${totals.pushed} 件・受信 ${totals.pulled} 件）`;
+      if (isCurrent()) {
+        setState({ status: 'idle', lastSyncedAt: now, errorMessage: null, statusMessage: message });
+      }
+      return { ok: true, message };
     } catch (err) {
-      setState({
-        status: 'error',
-        errorMessage: err instanceof Error ? err.message : '同期に失敗しました。',
-      });
+      const detail = err instanceof Error ? err.message : String(err);
+      const message = `同期に失敗しました: ${detail}`;
+      if (isCurrent()) {
+        setState({ status: 'error', errorMessage: message, statusMessage: message });
+      }
+      return { ok: false, message };
     }
-  })().finally(() => {
+  };
+
+  // 応答が返らないまま止まっても、一定時間で失敗として知らせて
+  // ボタンを再び押せるようにする（裏で続く処理の結果は世代チェックで捨てる）。
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  syncInFlight = Promise.race([
+    run(),
+    new Promise<SyncResult>((resolve) => {
+      timer = setTimeout(() => {
+        if (isCurrent()) {
+          syncGeneration += 1; // 遅れて終わった旧処理に状態を上書きさせない
+          const message =
+            '同期がタイムアウトしました。通信環境を確認して、もう一度「今すぐ同期」を押してください。';
+          setState({ status: 'error', errorMessage: message, statusMessage: message });
+          resolve({ ok: false, message });
+        }
+      }, SYNC_TIMEOUT_MS);
+    }),
+  ]).finally(() => {
+    if (timer) clearTimeout(timer);
     syncInFlight = null;
   });
   return syncInFlight;

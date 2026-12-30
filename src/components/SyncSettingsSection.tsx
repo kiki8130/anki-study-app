@@ -18,6 +18,8 @@ import { formatDateTime } from '../utils/format';
 export function SyncSettingsSection({ onNotify }: { onNotify: (msg: string) => void }) {
   const [sync, setSync] = useState<SyncState>(getSyncState());
   const [busy, setBusy] = useState(false);
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [resultMessage, setResultMessage] = useState<string | null>(null);
 
   useEffect(() => subscribeSyncState(setSync), []);
 
@@ -44,10 +46,20 @@ export function SyncSettingsSection({ onNotify }: { onNotify: (msg: string) => v
   };
 
   const handleSync = async () => {
-    await syncNow(true);
-    const after = getSyncState();
-    if (after.status === 'idle') onNotify('同期が完了しました');
-    else if (after.errorMessage) onNotify(after.errorMessage);
+    // 押した直後から必ず何か表示する（無反応に見せない）
+    setSyncBusy(true);
+    setResultMessage('同期を開始しました...');
+    try {
+      const result = await syncNow(true);
+      setResultMessage(result.message);
+      onNotify(result.message);
+    } catch (err) {
+      const message = `同期に失敗しました: ${err instanceof Error ? err.message : String(err)}`;
+      setResultMessage(message);
+      onNotify(message);
+    } finally {
+      setSyncBusy(false);
+    }
   };
 
   return (
@@ -81,7 +93,7 @@ export function SyncSettingsSection({ onNotify }: { onNotify: (msg: string) => v
             onClick={() => void handleSignIn()}
             className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
           >
-            Googleでログインして同期を有効化
+            {busy ? 'Googleログイン画面へ移動中...' : 'Googleでログインして同期を有効化'}
           </button>
         </>
       )}
@@ -97,11 +109,14 @@ export function SyncSettingsSection({ onNotify }: { onNotify: (msg: string) => v
             </div>
             <div className="mt-0.5">
               {sync.status === 'syncing'
-                ? '同期中...'
+                ? (sync.statusMessage ?? '同期中...')
                 : sync.lastSyncedAt
                   ? `最終同期: ${formatDateTime(sync.lastSyncedAt)}`
                   : 'まだ同期していません'}
             </div>
+            {sync.status !== 'syncing' && sync.statusMessage && !sync.errorMessage && (
+              <div className="mt-1">{sync.statusMessage}</div>
+            )}
             {sync.errorMessage && (
               <div className="mt-1 text-red-600 dark:text-red-400">{sync.errorMessage}</div>
             )}
@@ -109,14 +124,14 @@ export function SyncSettingsSection({ onNotify }: { onNotify: (msg: string) => v
           <div className="flex flex-wrap gap-2.5">
             <button
               type="button"
-              disabled={sync.status === 'syncing'}
+              disabled={syncBusy || sync.status === 'syncing'}
               onClick={() => void handleSync()}
               className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
             >
               <RefreshCw
-                className={`h-4 w-4 ${sync.status === 'syncing' ? 'animate-spin' : ''}`}
+                className={`h-4 w-4 ${syncBusy || sync.status === 'syncing' ? 'animate-spin' : ''}`}
               />
-              今すぐ同期
+              {syncBusy || sync.status === 'syncing' ? '同期中...' : '今すぐ同期'}
             </button>
             <button
               type="button"
@@ -127,6 +142,11 @@ export function SyncSettingsSection({ onNotify }: { onNotify: (msg: string) => v
               <LogOut className="h-4 w-4" /> ログアウト
             </button>
           </div>
+          {resultMessage && (
+            <p className="text-xs text-[var(--text-muted)]" role="status">
+              {resultMessage}
+            </p>
+          )}
         </>
       )}
     </section>
