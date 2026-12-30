@@ -99,7 +99,7 @@ export interface AppSettings {
   enableFuzz: boolean;
   autoBackupEnabled: boolean;
   lastBackupAt: number | null;
-  seeded: boolean;
+  sampleDataCleared: boolean; // サンプルデータ削除済み（一度だけ全削除するためのフラグ）
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -112,7 +112,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   enableFuzz: true,
   autoBackupEnabled: true,
   lastBackupAt: null,
-  seeded: false,
+  sampleDataCleared: false,
 };
 
 export interface DeckTreeNode {

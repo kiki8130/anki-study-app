@@ -13,7 +13,7 @@ import {
 import { db, saveAppSettings } from './db/database';
 import { DEFAULT_SETTINGS, type AppSettings } from './types/models';
 import { buildDeckTree, computeTodaySummary } from './services/studyQueue';
-import { seedSampleDataIfNeeded } from './services/seedService';
+import { clearSampleDataOnce } from './services/seedService';
 import { maybeCreateAutoBackup } from './services/backupService';
 import { useTheme } from './hooks/useTheme';
 import { HomePage } from './pages/HomePage';
@@ -52,7 +52,7 @@ export function App() {
   useEffect(() => {
     let mounted = true;
     (async () => {
-      await seedSampleDataIfNeeded();
+      await clearSampleDataOnce();
       await maybeCreateAutoBackup();
       if (mounted) setReady(true);
     })();
