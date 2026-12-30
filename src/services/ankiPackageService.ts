@@ -38,6 +38,65 @@ async function getSqlJs(): Promise<SqlJsStatic> {
 
 const ZSTD_MAGIC = [0x28, 0xb5, 0x2f, 0xfd];
 
+/**
+ * Anki の新スキーマ（schema 15 以降）では fields / templates / decks 等の
+ * name 列に Anki 独自の照合順序 `unicase` が指定されている。sql.js には
+ * unicase が登録されておらず、照合順序を登録する API もないため、
+ * WITHOUT ROWID テーブル（fields 等）へのクエリが
+ * 「no query solution」で失敗する。
+ * 読み取り専用のコピーなので、sqlite_master 内の DDL の unicase を
+ * 標準の nocase に置換して開き直すことで回避する。
+ */
+function openAnkiDatabase(SQL: SqlJsStatic, bytes: Uint8Array): Database {
+  let sqlite = new SQL.Database(bytes);
+  try {
+    const res = sqlite.exec(
+      "SELECT COUNT(*) FROM sqlite_master WHERE sql LIKE '%unicase%'",
+    );
+    const count = res.length > 0 ? Number(res[0].values[0][0]) : 0;
+    if (count > 0) {
+      sqlite.run('PRAGMA writable_schema=ON');
+      sqlite.run(
+        "UPDATE sqlite_master SET sql = replace(sql, 'unicase', 'nocase') WHERE sql LIKE '%unicase%'",
+      );
+      sqlite.run('PRAGMA writable_schema=OFF');
+      const patched = sqlite.export();
+      sqlite.close();
+      sqlite = new SQL.Database(patched);
+    }
+  } catch {
+    // 置換に失敗しても元の DB で続行を試みる
+  }
+  return sqlite;
+}
+
+/** notetypes.config (protobuf Notetype.Config) の kind フィールド（1 = cloze）を読む */
+function readNotetypeKind(config: unknown): number | null {
+  if (!(config instanceof Uint8Array) || config.length === 0) return null;
+  let pos = 0;
+  while (pos < config.length) {
+    const tag = readVarint(config, pos);
+    pos = tag.next;
+    const fieldNumber = tag.value >> 3;
+    const wireType = tag.value & 0x7;
+    if (wireType === 0) {
+      const v = readVarint(config, pos);
+      pos = v.next;
+      if (fieldNumber === 1) return v.value;
+    } else if (wireType === 2) {
+      const l = readVarint(config, pos);
+      pos = l.next + l.value;
+    } else if (wireType === 5) {
+      pos += 4;
+    } else if (wireType === 1) {
+      pos += 8;
+    } else {
+      break;
+    }
+  }
+  return null;
+}
+
 function isZstdCompressed(bytes: Uint8Array): boolean {
   return (
     bytes.length >= 4 &&
@@ -237,10 +296,11 @@ function readAnkiNoteTypes(sqlite: Database): Map<string, ParsedNoteTypeInfo> {
       for (const row of ntRes[0].values) {
         const id = String(row[0]);
         const name = String(row[1]);
+        const kind = readNotetypeKind(row[2]);
         map.set(id, {
           id,
           name,
-          isCloze: /cloze|穴埋め/i.test(name),
+          isCloze: kind === 1 || /cloze|穴埋め/i.test(name),
           templateCount: tplCounts.get(id) ?? 1,
           css: '',
           fieldNames: fieldMap.get(id) ?? [],
@@ -381,7 +441,14 @@ export async function importAnkiPackage(file: File | { name: string; arrayBuffer
   const failures: ImportFailure[] = [];
 
   const buffer = await file.arrayBuffer();
-  const zip = await JSZip.loadAsync(buffer);
+  let zip: JSZip;
+  try {
+    zip = await JSZip.loadAsync(buffer);
+  } catch {
+    throw new Error(
+      'ファイルを ZIP として開けませんでした。Anki からエクスポートした .apkg / .colpkg ファイルか確認してください。',
+    );
+  }
 
   // DB ファイル検索（新形式優先）
   const dbCandidates = ['collection.anki21b', 'collection.anki21', 'collection.anki2'];
@@ -409,7 +476,14 @@ export async function importAnkiPackage(file: File | { name: string; arrayBuffer
   }
 
   const SQL = await getSqlJs();
-  const sqlite = new SQL.Database(dbBytes);
+  let sqlite: Database;
+  try {
+    sqlite = openAnkiDatabase(SQL, dbBytes);
+  } catch (err) {
+    throw new Error(
+      `Anki データベースを開けませんでした（${err instanceof Error ? err.message : String(err)}）。ファイルが破損しているか、未対応の形式の可能性があります。`,
+    );
+  }
 
   const initialDeckCount = await db.decks.filter((d) => d.deletedAt === null).count();
   let mediaImported = 0;
@@ -457,7 +531,16 @@ export async function importAnkiPackage(file: File | { name: string; arrayBuffer
         const entry = zip.file(zipKey);
         if (!entry || !originalName) continue;
         if (existingByName.has(originalName)) continue;
-        const bin = await entry.async('uint8array');
+        let bin = await entry.async('uint8array');
+        // 新形式（anki21b）ではメディアファイル自体も zstd 圧縮されている
+        if (isZstdCompressed(bin)) {
+          try {
+            bin = zstdDecompress(bin);
+          } catch {
+            warnings.push(`メディア「${originalName}」の展開に失敗したためスキップしました。`);
+            continue;
+          }
+        }
         const mimeType = guessMimeType(originalName);
         const blob = new Blob([bin as BlobPart], { type: mimeType });
         const asset: MediaAsset = {
@@ -692,6 +775,12 @@ export async function importAnkiPackage(file: File | { name: string; arrayBuffer
         }
       }
     }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/[ぁ-んァ-ヶ一-龠]/.test(msg)) throw err;
+    throw new Error(
+      `Ankiファイルの読み込みに失敗しました（${msg}）。Anki の「古いバージョンをサポート」にチェックを入れて再エクスポートすると読み込める場合があります。`,
+    );
   } finally {
     sqlite.close();
   }
