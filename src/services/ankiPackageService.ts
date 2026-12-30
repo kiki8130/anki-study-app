@@ -21,6 +21,24 @@ import { createNewFSRSState } from './fsrsService';
 
 let sqlJsPromise: Promise<SqlJsStatic> | null = null;
 
+async function mapConcurrent<T, R>(
+  items: T[],
+  limit: number,
+  mapper: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+  const worker = async () => {
+    while (true) {
+      const index = nextIndex++;
+      if (index >= items.length) return;
+      results[index] = await mapper(items[index], index);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
+
 async function getSqlJs(): Promise<SqlJsStatic> {
   if (sqlJsPromise) return sqlJsPromise;
 
@@ -527,10 +545,18 @@ export async function importAnkiPackage(file: File | { name: string; arrayBuffer
       const existingMediaRows = await db.media.toArray();
       const existingByName = new Map(existingMediaRows.map((m) => [m.filename, m.id]));
 
+      const mediaEntries: Array<[string, string]> = [];
       for (const [zipKey, originalName] of Object.entries(mediaMap)) {
+        if (!zip.file(zipKey) || !originalName || existingByName.has(originalName)) continue;
+        if (mediaEntries.some(([, name]) => name === originalName)) continue;
+        mediaEntries.push([zipKey, originalName]);
+      }
+
+      // メディアの展開は並行し、IndexedDB への書き込みはまとめて行う。
+      // 1ファイルずつ add していたため、音声が多い APKG ではここが大きなボトルネックだった。
+      const importedAssets = await mapConcurrent(mediaEntries, 8, async ([zipKey, originalName]) => {
         const entry = zip.file(zipKey);
-        if (!entry || !originalName) continue;
-        if (existingByName.has(originalName)) continue;
+        if (!entry) return null;
         let bin = await entry.async('uint8array');
         // 新形式（anki21b）ではメディアファイル自体も zstd 圧縮されている
         if (isZstdCompressed(bin)) {
@@ -538,23 +564,24 @@ export async function importAnkiPackage(file: File | { name: string; arrayBuffer
             bin = zstdDecompress(bin);
           } catch {
             warnings.push(`メディア「${originalName}」の展開に失敗したためスキップしました。`);
-            continue;
+            return null;
           }
         }
         const mimeType = guessMimeType(originalName);
-        const blob = new Blob([bin as BlobPart], { type: mimeType });
-        const asset: MediaAsset = {
+        return {
           id: generateId(),
           filename: originalName,
           mimeType,
-          blob,
+          blob: new Blob([bin as BlobPart], { type: mimeType }),
           size: bin.byteLength,
           createdAt: Date.now(),
         };
-        await db.media.add(asset);
-        existingByName.set(originalName, asset.id);
-        mediaImported++;
+      });
+      const assetsToAdd = importedAssets.filter((asset): asset is MediaAsset => asset !== null);
+      for (let i = 0; i < assetsToAdd.length; i += 100) {
+        await db.media.bulkAdd(assetsToAdd.slice(i, i + 100));
       }
+      mediaImported += assetsToAdd.length;
     }
 
     // 2. col.crt 取得

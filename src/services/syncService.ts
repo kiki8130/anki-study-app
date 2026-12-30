@@ -115,6 +115,24 @@ let syncGeneration = 0;
 let applyingRemote = false;
 let debounceTimer: ReturnType<typeof setTimeout> | null = null;
 
+async function mapConcurrent<T, R>(
+  items: T[],
+  limit: number,
+  mapper: (item: T, index: number) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+  const worker = async () => {
+    while (true) {
+      const index = nextIndex++;
+      if (index >= items.length) return;
+      results[index] = await mapper(items[index], index);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
+
 /** アプリ起動時に一度だけ呼ぶ。セッション復元と自動同期の仕掛けを行う。 */
 export function initSync() {
   if (initialized) return;
@@ -256,44 +274,53 @@ async function syncMedia(userId: string, report: ReportProgress): Promise<SyncCo
   // 個別のメディア失敗で同期全体を止めない（件数を数えて最後に知らせる）。
   let pulled = 0;
   let failed = 0;
-  for (let i = 0; i < toApplyLocally.length; i += 1) {
-    const meta = toApplyLocally[i];
-    report(`メディアをダウンロード中（${i}/${toApplyLocally.length}件）`);
+  let completedDownloads = 0;
+  const downloaded = await mapConcurrent(toApplyLocally, 6, async (meta) => {
     try {
       const { data, error } = await supabase.storage
         .from(MEDIA_BUCKET)
         .download(`${userId}/${meta.id}`);
+      completedDownloads += 1;
+      report(`メディアをダウンロード中（${completedDownloads}/${toApplyLocally.length}件）`);
       if (error || !data) {
         failed += 1;
-        continue;
+        return null;
       }
-      applyingRemote = true;
-      try {
-        await db.media.put({
-          id: meta.id,
-          filename: meta.filename,
-          mimeType: meta.mimeType,
-          blob: data,
-          size: meta.size,
-          createdAt: meta.createdAt,
-        });
-      } finally {
-        applyingRemote = false;
-      }
-      pulled += 1;
+      return {
+        id: meta.id,
+        filename: meta.filename,
+        mimeType: meta.mimeType,
+        blob: data,
+        size: meta.size,
+        createdAt: meta.createdAt,
+      } satisfies MediaAsset;
     } catch {
+      completedDownloads += 1;
       failed += 1;
+      report(`メディアをダウンロード中（${completedDownloads}/${toApplyLocally.length}件）`);
+      return null;
     }
+  });
+  const mediaToPut = downloaded.filter((asset): asset is MediaAsset => asset !== null);
+  if (mediaToPut.length > 0) {
+    applyingRemote = true;
+    try {
+      for (let i = 0; i < mediaToPut.length; i += 100) {
+        await db.media.bulkPut(mediaToPut.slice(i, i + 100));
+      }
+    } finally {
+      applyingRemote = false;
+    }
+    pulled = mediaToPut.length;
   }
 
   const uploaded: MediaMeta[] = [];
-  for (let i = 0; i < toPush.length; i += 1) {
-    const meta = toPush[i];
-    report(`メディアをアップロード中（${i}/${toPush.length}件）`);
+  let completedUploads = 0;
+  const uploadResults = await mapConcurrent(toPush, 4, async (meta) => {
     const asset = localById.get(meta.id);
     if (!asset) {
       failed += 1;
-      continue;
+      return null;
     }
     try {
       const { error } = await supabase.storage
@@ -302,15 +329,21 @@ async function syncMedia(userId: string, report: ReportProgress): Promise<SyncCo
           contentType: asset.mimeType,
           upsert: true,
         });
+      completedUploads += 1;
+      report(`メディアをアップロード中（${completedUploads}/${toPush.length}件）`);
       if (error) {
         failed += 1;
-        continue;
+        return null;
       }
-      uploaded.push(meta);
+      return meta;
     } catch {
+      completedUploads += 1;
       failed += 1;
+      report(`メディアをアップロード中（${completedUploads}/${toPush.length}件）`);
+      return null;
     }
-  }
+  });
+  uploaded.push(...uploadResults.filter((meta): meta is MediaMeta => meta !== null));
   if (toPush.length > 0) {
     report(`メディアをアップロード中（${toPush.length}/${toPush.length}件）`);
   }
