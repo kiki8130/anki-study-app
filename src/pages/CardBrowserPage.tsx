@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Copy,
   Pause,
@@ -48,7 +48,10 @@ export function CardBrowserPage({
   const [deckFilter, setDeckFilter] = useState('');
   const [tagFilter, setTagFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
-  const [deleteTarget, setDeleteTarget] = useState<Note | null>(null);
+  const [selectedNoteIds, setSelectedNoteIds] = useState<Set<string>>(new Set());
+  const [deleteTargets, setDeleteTargets] = useState<Note[]>([]);
+  const [deleteMode, setDeleteMode] = useState<'trash' | 'permanent'>('trash');
+  const selectAllRef = useRef<HTMLInputElement>(null);
 
   const activeDecks = useMemo(() => allDecks.filter((d) => d.deletedAt === null), [allDecks]);
   const deletedDecks = useMemo(() => allDecks.filter((d) => d.deletedAt !== null), [allDecks]);
@@ -98,6 +101,72 @@ export function CardBrowserPage({
       })
       .sort((a, b) => b.updatedAt - a.updatedAt);
   }, [allNotes, tab, query, deckFilter, tagFilter, statusFilter, activeDecks, cardsByNote]);
+
+  const selectedVisibleNotes = useMemo(
+    () => filteredNotes.filter((note) => selectedNoteIds.has(note.id)),
+    [filteredNotes, selectedNoteIds],
+  );
+  const allVisibleSelected =
+    filteredNotes.length > 0 && selectedVisibleNotes.length === filteredNotes.length;
+
+  useEffect(() => {
+    if (!selectAllRef.current) return;
+    selectAllRef.current.indeterminate =
+      selectedVisibleNotes.length > 0 && !allVisibleSelected;
+  }, [selectedVisibleNotes.length, allVisibleSelected]);
+
+  // 検索条件やタブを変えたら、見えなくなったカードの選択を解除する。
+  useEffect(() => {
+    setSelectedNoteIds(new Set());
+  }, [tab, query, deckFilter, tagFilter, statusFilter]);
+
+  const toggleNoteSelection = (noteId: string) => {
+    setSelectedNoteIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(noteId)) next.delete(noteId);
+      else next.add(noteId);
+      return next;
+    });
+  };
+
+  const toggleAllVisible = () => {
+    setSelectedNoteIds((prev) => {
+      const next = new Set(prev);
+      if (allVisibleSelected) {
+        filteredNotes.forEach((note) => next.delete(note.id));
+      } else {
+        filteredNotes.forEach((note) => next.add(note.id));
+      }
+      return next;
+    });
+  };
+
+  const bulkSuspend = async () => {
+    const selectedCards = selectedVisibleNotes.flatMap((note) => cardsByNote.get(note.id) ?? [])
+      .filter((card) => card.deletedAt === null);
+    if (selectedCards.length === 0) return;
+    const suspend = selectedCards.some((card) => !card.suspended);
+    for (const card of selectedCards) {
+      if (card.suspended !== suspend) await toggleCardSuspended(card.id);
+    }
+    setSelectedNoteIds(new Set());
+    onNotify(suspend ? '選択したカードを一時停止しました' : '選択したカードを再開しました');
+  };
+
+  const bulkReset = async () => {
+    const selectedCards = selectedVisibleNotes.flatMap((note) => cardsByNote.get(note.id) ?? [])
+      .filter((card) => card.deletedAt === null);
+    for (const card of selectedCards) await resetCardProgress(card.id);
+    setSelectedNoteIds(new Set());
+    onNotify(`選択したカード ${selectedCards.length} 枚の学習進捗をリセットしました`);
+  };
+
+  const bulkRestore = async () => {
+    for (const note of selectedVisibleNotes) await restoreNote(note.id);
+    const count = selectedVisibleNotes.length;
+    setSelectedNoteIds(new Set());
+    onNotify(`カード ${count} 件を復元しました`);
+  };
 
   return (
     <div className="mx-auto w-full max-w-5xl space-y-5">
@@ -212,6 +281,75 @@ export function CardBrowserPage({
         </div>
       )}
 
+      {/* 複数選択・一括操作 */}
+      {filteredNotes.length > 0 && (
+        <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] px-4 py-3">
+          <label className="inline-flex cursor-pointer items-center gap-2 text-sm font-medium text-[var(--text-primary)]">
+            <input
+              ref={selectAllRef}
+              type="checkbox"
+              checked={allVisibleSelected}
+              onChange={toggleAllVisible}
+              className="h-4 w-4 rounded border-[var(--border-color)] text-blue-600 focus:ring-blue-500"
+              aria-label="表示中のカードを全選択"
+            />
+            全選択
+          </label>
+          <span className="text-xs text-[var(--text-muted)]">
+            {selectedVisibleNotes.length} / {filteredNotes.length} 件選択中
+          </span>
+          {selectedVisibleNotes.length > 0 && tab === 'active' && (
+            <div className="ml-auto flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void bulkSuspend()}
+                className="rounded-lg bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              >
+                一時停止 / 再開
+              </button>
+              <button
+                type="button"
+                onClick={() => void bulkReset()}
+                className="rounded-lg bg-[var(--bg-subtle)] px-3 py-1.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+              >
+                進捗をリセット
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDeleteMode('trash');
+                  setDeleteTargets(selectedVisibleNotes);
+                }}
+                className="rounded-lg bg-red-50 px-3 py-1.5 text-xs font-medium text-red-600 hover:bg-red-100 dark:bg-red-950/40 dark:text-red-400"
+              >
+                ゴミ箱へ
+              </button>
+            </div>
+          )}
+          {selectedVisibleNotes.length > 0 && tab === 'trash' && (
+            <div className="ml-auto flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => void bulkRestore()}
+                className="rounded-lg bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-700 hover:bg-blue-100 dark:bg-blue-950/50 dark:text-blue-300"
+              >
+                選択を復元
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setDeleteMode('permanent');
+                  setDeleteTargets(selectedVisibleNotes);
+                }}
+                className="rounded-lg bg-red-50 px-3 py-1.5 text-xs font-medium text-red-600 hover:bg-red-100 dark:bg-red-950/40 dark:text-red-400"
+              >
+                完全削除
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* 削除済みデッキ（ゴミ箱タブ） */}
       {tab === 'trash' && deletedDecks.length > 0 && (
         <div className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4">
@@ -260,8 +398,18 @@ export function CardBrowserPage({
                 key={note.id}
                 className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-4 transition hover:border-blue-300/60 dark:hover:border-blue-800/60"
               >
-                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                  <div className="min-w-0 flex-1">
+                <div className="flex gap-3">
+                  <div className="pt-1">
+                    <input
+                      type="checkbox"
+                      checked={selectedNoteIds.has(note.id)}
+                      onChange={() => toggleNoteSelection(note.id)}
+                      className="h-4 w-4 rounded border-[var(--border-color)] text-blue-600 focus:ring-blue-500"
+                      aria-label="カードを選択"
+                    />
+                  </div>
+                  <div className="flex min-w-0 flex-1 flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                    <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
                       <span>{getDeckPath(note.deckId, deckMap) || '未分類'}</span>
                       <span>•</span>
@@ -364,7 +512,10 @@ export function CardBrowserPage({
                         )}
                         <button
                           type="button"
-                          onClick={() => setDeleteTarget(note)}
+                          onClick={() => {
+                            setDeleteMode('trash');
+                            setDeleteTargets([note]);
+                          }}
                           className="rounded-lg p-2 text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40"
                           title="削除"
                         >
@@ -397,6 +548,7 @@ export function CardBrowserPage({
                     )}
                   </div>
                 </div>
+                </div>
               </div>
             );
           })
@@ -405,20 +557,24 @@ export function CardBrowserPage({
 
       {/* 削除確認モーダル */}
       <Modal
-        open={deleteTarget !== null}
-        title="カード削除の確認"
-        onClose={() => setDeleteTarget(null)}
+        open={deleteTargets.length > 0}
+        title={deleteMode === 'trash' ? 'カード削除の確認' : 'カード完全削除の確認'}
+        onClose={() => setDeleteTargets([])}
       >
         <p className="text-sm text-[var(--text-secondary)]">
-          このカードをゴミ箱へ移動しますか？「ゴミ箱」タブからいつでも復元できます。
+          {deleteMode === 'trash'
+            ? `${deleteTargets.length}件のカードをゴミ箱へ移動しますか？ゴミ箱から復元できます。`
+            : `${deleteTargets.length}件のカードを完全に削除しますか？この操作は元に戻せません。`}
         </p>
         <div className="mt-3 rounded-xl bg-[var(--bg-subtle)] p-3 text-sm font-medium text-[var(--text-primary)]">
-          {deleteTarget ? stripHtml(deleteTarget.front) : ''}
+          {deleteTargets.length === 1
+            ? stripHtml(deleteTargets[0].front)
+            : `${deleteTargets.length}件が選択されています`}
         </div>
         <div className="mt-5 flex justify-end gap-2">
           <button
             type="button"
-            onClick={() => setDeleteTarget(null)}
+            onClick={() => setDeleteTargets([])}
             className="rounded-xl px-4 py-2 text-sm text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
           >
             キャンセル
@@ -426,14 +582,23 @@ export function CardBrowserPage({
           <button
             type="button"
             onClick={async () => {
-              if (!deleteTarget) return;
-              await softDeleteNote(deleteTarget.id);
-              setDeleteTarget(null);
-              onNotify('カードをゴミ箱へ移動しました');
+              if (deleteTargets.length === 0) return;
+              for (const note of deleteTargets) {
+                if (deleteMode === 'trash') await softDeleteNote(note.id);
+                else await permanentlyDeleteNote(note.id);
+              }
+              const count = deleteTargets.length;
+              setDeleteTargets([]);
+              setSelectedNoteIds(new Set());
+              onNotify(
+                deleteMode === 'trash'
+                  ? `カード ${count} 件をゴミ箱へ移動しました`
+                  : `カード ${count} 件を完全に削除しました`,
+              );
             }}
             className="rounded-xl bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700"
           >
-            ゴミ箱へ移動
+            {deleteMode === 'trash' ? 'ゴミ箱へ移動' : '完全に削除'}
           </button>
         </div>
       </Modal>
