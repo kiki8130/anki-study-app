@@ -1,11 +1,12 @@
 import { useRef, useState } from 'react';
-import { CircleHelp, Download, MessageSquarePlus, Moon, Sun, Monitor, Upload, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, CircleHelp, Download, MessageSquarePlus, Moon, Sun, Monitor, Upload, ShieldCheck } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, saveAppSettings } from '../db/database';
 import type { AppSettings, ThemeMode } from '../types/models';
 import { downloadBackupFile, importDataFromJson } from '../services/backupService';
 import { SyncSettingsSection } from '../components/SyncSettingsSection';
 import { formatDateTime } from '../utils/format';
+import { resetLocalData } from '../services/seedService';
 
 interface SettingsPageProps {
   settings: AppSettings;
@@ -16,6 +17,7 @@ interface SettingsPageProps {
 export function SettingsPage({ settings, onNotify, onNavigate }: SettingsPageProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [importBusy, setImportBusy] = useState(false);
+  const [resetBusy, setResetBusy] = useState(false);
 
   const backups = useLiveQuery(
     () => db.backups.orderBy('createdAt').reverse().toArray(),
@@ -25,6 +27,22 @@ export function SettingsPage({ settings, onNotify, onNavigate }: SettingsPagePro
 
   const update = async (patch: Partial<AppSettings>) => {
     await saveAppSettings(patch);
+  };
+
+  const handleResetLocalData = async () => {
+    const confirmed = window.confirm(
+      '端末内のデッキ、カード、学習履歴、メディア、バックアップをすべて削除します。\n\nこの操作は取り消せません。続行しますか？',
+    );
+    if (!confirmed) return;
+    setResetBusy(true);
+    try {
+      await resetLocalData();
+      onNotify('端末内の学習データを初期化しました');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : '初期化に失敗しました');
+    } finally {
+      setResetBusy(false);
+    }
   };
 
   const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -285,6 +303,26 @@ export function SettingsPage({ settings, onNotify, onNavigate }: SettingsPagePro
             </div>
           </div>
         )}
+
+        <div className="border-t border-red-200 pt-4 dark:border-red-900/50">
+          <div className="flex items-start gap-2">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-600 dark:text-red-400" />
+            <div>
+              <div className="text-sm font-semibold text-red-700 dark:text-red-300">端末内データを初期化</div>
+              <p className="mt-1 text-xs leading-5 text-[var(--text-muted)]">
+                このブラウザに保存されたデッキ、カード、学習履歴、メディア、バックアップを削除します。クラウド上のデータは削除されません。
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            disabled={resetBusy}
+            onClick={() => void handleResetLocalData()}
+            className="mt-3 rounded-xl border border-red-300 px-3 py-2 text-sm font-medium text-red-700 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-red-800 dark:text-red-300 dark:hover:bg-red-950/30"
+          >
+            {resetBusy ? '初期化中…' : '端末内データを初期化'}
+          </button>
+        </div>
       </section>
 
       {/* サポート */}

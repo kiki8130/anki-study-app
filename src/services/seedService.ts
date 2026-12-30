@@ -42,3 +42,21 @@ export async function clearSampleDataOnce(): Promise<boolean> {
 
   return clearInFlight;
 }
+
+/** 端末内の学習データを全削除する。アプリ設定は保持する。 */
+export async function resetLocalData(): Promise<void> {
+  await db.transaction(
+    'rw',
+    [db.decks, db.notes, db.cards, db.revlogs, db.media, db.backups],
+    async () => {
+      await Promise.all([
+        db.decks.clear(),
+        db.notes.clear(),
+        db.cards.clear(),
+        db.revlogs.clear(),
+        db.media.clear(),
+        db.backups.clear(),
+      ]);
+    },
+  );
+}
