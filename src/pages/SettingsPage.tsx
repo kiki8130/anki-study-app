@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { Download, Moon, Sun, Monitor, Upload, ShieldCheck } from 'lucide-react';
+import { CircleHelp, Download, MessageSquarePlus, Moon, Sun, Monitor, Upload, ShieldCheck } from 'lucide-react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { db, saveAppSettings } from '../db/database';
 import type { AppSettings, ThemeMode } from '../types/models';
@@ -10,9 +10,10 @@ import { formatDateTime } from '../utils/format';
 interface SettingsPageProps {
   settings: AppSettings;
   onNotify: (msg: string) => void;
+  onNavigate: (page: 'help' | 'feedback') => void;
 }
 
-export function SettingsPage({ settings, onNotify }: SettingsPageProps) {
+export function SettingsPage({ settings, onNotify, onNavigate }: SettingsPageProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [importBusy, setImportBusy] = useState(false);
 
@@ -284,6 +285,35 @@ export function SettingsPage({ settings, onNotify }: SettingsPageProps) {
             </div>
           </div>
         )}
+      </section>
+
+      {/* サポート */}
+      <section className="rounded-2xl border border-[var(--border-color)] bg-[var(--bg-surface)] p-5">
+        <h2 className="text-sm font-semibold text-[var(--text-primary)]">サポート</h2>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
+          <button
+            type="button"
+            onClick={() => onNavigate('help')}
+            className="flex items-center gap-3 rounded-xl border border-[var(--border-color)] p-3 text-left transition hover:bg-[var(--bg-subtle)]"
+          >
+            <CircleHelp className="h-5 w-5 shrink-0 text-blue-600 dark:text-blue-400" />
+            <span>
+              <span className="block text-sm font-medium text-[var(--text-primary)]">使い方・ヘルプ</span>
+              <span className="mt-0.5 block text-xs text-[var(--text-muted)]">学習やカード作成の基本操作を確認</span>
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => onNavigate('feedback')}
+            className="flex items-center gap-3 rounded-xl border border-[var(--border-color)] p-3 text-left transition hover:bg-[var(--bg-subtle)]"
+          >
+            <MessageSquarePlus className="h-5 w-5 shrink-0 text-blue-600 dark:text-blue-400" />
+            <span>
+              <span className="block text-sm font-medium text-[var(--text-primary)]">フィードバックを送る</span>
+              <span className="mt-0.5 block text-xs text-[var(--text-muted)]">要望や不具合を知らせる</span>
+            </span>
+          </button>
+        </div>
       </section>
     </div>
   );

@@ -3,8 +3,10 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import {
   ArrowLeftRight,
   BookOpen,
+  CircleHelp,
   Home,
   Layers,
+  MessageSquarePlus,
   Moon,
   PlusCircle,
   Settings,
@@ -23,6 +25,8 @@ import { CardEditorPage } from './pages/CardEditorPage';
 import { CardBrowserPage } from './pages/CardBrowserPage';
 import { ImportExportPage } from './pages/ImportExportPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { HelpPage } from './pages/HelpPage';
+import { FeedbackPage } from './pages/FeedbackPage';
 
 type Route =
   | { page: 'home' }
@@ -30,7 +34,9 @@ type Route =
   | { page: 'editor'; noteId: string | null; defaultDeckId?: string | null; returnTo?: Route }
   | { page: 'cards' }
   | { page: 'io' }
-  | { page: 'settings' };
+  | { page: 'settings' }
+  | { page: 'help' }
+  | { page: 'feedback' };
 
 export function App() {
   const [route, setRoute] = useState<Route>({ page: 'home' });
@@ -124,7 +130,19 @@ export function App() {
     { id: 'cards', label: 'カード管理', icon: <Layers className="h-5 w-5" /> },
     { id: 'io', label: 'Anki互換', icon: <ArrowLeftRight className="h-5 w-5" /> },
     { id: 'settings', label: '設定', icon: <Settings className="h-5 w-5" /> },
+    { id: 'help', label: '使い方・ヘルプ', icon: <CircleHelp className="h-5 w-5" /> },
+    { id: 'feedback', label: 'フィードバック', icon: <MessageSquarePlus className="h-5 w-5" /> },
   ];
+
+  const navigate = (page: Route['page']) => {
+    if (page === 'home') setRoute({ page: 'home' });
+    else if (page === 'editor') setRoute({ page: 'editor', noteId: null });
+    else if (page === 'cards') setRoute({ page: 'cards' });
+    else if (page === 'io') setRoute({ page: 'io' });
+    else if (page === 'settings') setRoute({ page: 'settings' });
+    else if (page === 'help') setRoute({ page: 'help' });
+    else if (page === 'feedback') setRoute({ page: 'feedback' });
+  };
 
   const isCurrentlyDark =
     settings.theme === 'dark' ||
@@ -166,13 +184,7 @@ export function App() {
               <button
                 key={item.id}
                 type="button"
-                onClick={() => {
-                  if (item.id === 'home') setRoute({ page: 'home' });
-                  else if (item.id === 'editor') setRoute({ page: 'editor', noteId: null });
-                  else if (item.id === 'cards') setRoute({ page: 'cards' });
-                  else if (item.id === 'io') setRoute({ page: 'io' });
-                  else if (item.id === 'settings') setRoute({ page: 'settings' });
-                }}
+                onClick={() => navigate(item.id)}
                 className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition ${
                   active
                     ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300'
@@ -262,25 +274,27 @@ export function App() {
         )}
 
         {route.page === 'settings' && (
-          <SettingsPage settings={settings} onNotify={notify} />
+          <SettingsPage
+            settings={settings}
+            onNotify={notify}
+            onNavigate={navigate}
+          />
         )}
+
+        {route.page === 'help' && <HelpPage />}
+
+        {route.page === 'feedback' && <FeedbackPage />}
       </main>
 
       {/* モバイル下部ナビゲーション */}
       <nav className="pb-safe fixed inset-x-0 bottom-0 z-20 flex items-center justify-around border-t border-[var(--border-color)] bg-[var(--bg-surface)]/95 px-2 pt-1.5 backdrop-blur-sm md:hidden">
-        {navItems.map((item) => {
+        {navItems.slice(0, 5).map((item) => {
           const active = route.page === item.id;
           return (
             <button
               key={item.id}
               type="button"
-              onClick={() => {
-                if (item.id === 'home') setRoute({ page: 'home' });
-                else if (item.id === 'editor') setRoute({ page: 'editor', noteId: null });
-                else if (item.id === 'cards') setRoute({ page: 'cards' });
-                else if (item.id === 'io') setRoute({ page: 'io' });
-                else if (item.id === 'settings') setRoute({ page: 'settings' });
-              }}
+              onClick={() => navigate(item.id)}
               className={`flex flex-1 flex-col items-center gap-0.5 rounded-xl py-1.5 text-[10px] font-medium transition ${
                 active ? 'text-blue-600 dark:text-blue-400' : 'text-[var(--text-muted)]'
               }`}
