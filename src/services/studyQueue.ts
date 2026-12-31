@@ -334,11 +334,11 @@ export function buildStudyQueue(
     };
 
     if (item.queueType === 'learning') {
-      if (card.fsrs.due <= dayEnd) {
+      if (card.fsrs.due <= nowMs) {
         learningItems.push(item);
       }
     } else if (item.queueType === 'review') {
-      if (card.fsrs.due <= dayEnd) {
+      if (card.fsrs.due <= nowMs) {
         reviewItems.push(item);
       }
     } else {
@@ -370,9 +370,7 @@ export function buildStudyQueue(
   const selectedReview = reviewItems.slice(0, remainingReview);
   const selectedNew = newItems.slice(0, remainingNew);
 
-  // 優先順: 期限到来中の学習ステップ → 復習 → 新規 → まだ今日中の学習ステップ
-  const dueNowLearning = learningItems.filter((i) => i.card.fsrs.due <= nowMs);
-  const upcomingLearning = learningItems.filter((i) => i.card.fsrs.due > nowMs);
-
-  return [...dueNowLearning, ...selectedReview, ...selectedNew, ...upcomingLearning];
+  // 優先順: 期限到来中の学習ステップ → 復習 → 新規。
+  // 未来の学習ステップは、予定時刻になるまで同じセッションに出さない。
+  return [...learningItems, ...selectedReview, ...selectedNew];
 }

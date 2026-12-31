@@ -136,23 +136,30 @@ export function StudyPage({
         reviewedAt: now,
       };
 
-      await db.transaction('rw', [db.cards, db.revlogs], async () => {
-        await db.cards.update(current.card.id, {
-          fsrs: nextState,
-          updatedAt: now,
+      try {
+        await db.transaction('rw', [db.cards, db.revlogs], async () => {
+          await db.cards.update(current.card.id, {
+            fsrs: nextState,
+            updatedAt: now,
+          });
+          await db.revlogs.add(revlog);
         });
-        await db.revlogs.add(revlog);
-      });
 
-      setUndoStack((prev) => [
-        ...prev.slice(-19),
-        { cardId: current.card.id, prevFsrs, revlogId: revlog.id },
-      ]);
-      setSessionCount((c) => c + 1);
-      setNowTick(now);
-      setShowAnswer(false);
+        setUndoStack((prev) => [
+          ...prev.slice(-19),
+          { cardId: current.card.id, prevFsrs, revlogId: revlog.id },
+        ]);
+        setSessionCount((c) => c + 1);
+        setNowTick(now);
+        setShowAnswer(false);
+      } catch (err) {
+        onNotify(err instanceof Error ? `回答の保存に失敗しました: ${err.message}` : '回答の保存に失敗しました');
+      } finally {
+        // DB保存に失敗した場合も、再試行できるよう必ず解除する。
+        ratingLockRef.current = false;
+      }
     },
-    [current, showAnswer, settings],
+    [current, showAnswer, settings, onNotify],
   );
 
   const handleUndo = useCallback(async () => {

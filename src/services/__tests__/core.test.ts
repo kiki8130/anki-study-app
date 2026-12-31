@@ -175,6 +175,37 @@ describe('階層デッキ・双方向カード・学習キュー', () => {
     expect(summary.newToday).toBe(3);
   });
 
+  it('未来の学習予定カードを同じセッションに再表示しない', async () => {
+    const deck = await createDeck({ name: '確認用' });
+    const { cards } = await createNoteWithCards({
+      deckId: deck.id,
+      noteType: 'basic',
+      front: 'future',
+      back: '未来の予定',
+    });
+    const now = new Date('2026-12-30T10:00:00+09:00').getTime();
+    await db.cards.update(cards[0].id, {
+      fsrs: {
+        ...createNewFSRSState(now),
+        state: 1,
+        due: now + 86_400_000,
+        reps: 1,
+        last_review: now,
+      },
+    });
+
+    const queue = buildStudyQueue(
+      [deck],
+      await db.notes.toArray(),
+      await db.cards.toArray(),
+      [],
+      DEFAULT_SETTINGS,
+      deck.id,
+      now,
+    );
+    expect(queue).toHaveLength(0);
+  });
+
   it('カード管理の一括削除・復元・完全削除がまとめて処理される', async () => {
     const deck = await createDeck({ name: '一括操作テスト' });
     const first = await createNoteWithCards({ deckId: deck.id, noteType: 'basic', front: 'Q1', back: 'A1' });
