@@ -69,6 +69,7 @@ export function StudyPage({
   const [nowTick, setNowTick] = useState(() => Date.now());
   const cardShownAtRef = useRef<number>(Date.now());
   const ratingLockRef = useRef(false);
+  const undoLockRef = useRef(false);
 
   const deckMap = useMemo(() => getDeckMap(decks), [decks]);
   const targetDeckTitle = targetDeckId
@@ -163,20 +164,28 @@ export function StudyPage({
   );
 
   const handleUndo = useCallback(async () => {
+    if (undoLockRef.current) return;
     const last = undoStack[undoStack.length - 1];
     if (!last) return;
-    await db.transaction('rw', [db.cards, db.revlogs], async () => {
-      await db.cards.update(last.cardId, {
-        fsrs: last.prevFsrs,
-        updatedAt: Date.now(),
+    undoLockRef.current = true;
+    try {
+      await db.transaction('rw', [db.cards, db.revlogs], async () => {
+        await db.cards.update(last.cardId, {
+          fsrs: last.prevFsrs,
+          updatedAt: Date.now(),
+        });
+        await db.revlogs.delete(last.revlogId);
       });
-      await db.revlogs.delete(last.revlogId);
-    });
-    setUndoStack((prev) => prev.slice(0, -1));
-    setSessionCount((c) => Math.max(0, c - 1));
-    setNowTick(Date.now());
-    setShowAnswer(false);
-    onNotify('直前の回答を取り消しました');
+      setUndoStack((prev) => prev.slice(0, -1));
+      setSessionCount((c) => Math.max(0, c - 1));
+      setNowTick(Date.now());
+      setShowAnswer(false);
+      onNotify('直前の回答を取り消しました');
+    } catch (err) {
+      onNotify(err instanceof Error ? `回答の取り消しに失敗しました: ${err.message}` : '回答の取り消しに失敗しました');
+    } finally {
+      undoLockRef.current = false;
+    }
   }, [undoStack, onNotify]);
 
   // キーボード操作（Space/Enterで表示、1〜4で評価、Ctrl+Zで取り消し）
